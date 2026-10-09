@@ -14,25 +14,44 @@
 
 ---
 
-## 2. 各モジュールの実装仕様
+## 2. 各モジュールの内部ロジック詳細
 
-### 2.1 Java依存関係抽出処理
-* **コマンド**: `jdeps -cp [CLASSPATH] -R -v target/classes`
-* **フィルタリング正規表現**: `(org\.springframework|javax\.annotation|jakarta\.annotation)`
-* **抽出データ**: 参照元から呼び出されているSpring関連のパッケージ・クラスの完全修飾名。
+### 2.1 クラスパス解決ロジック
+* **目的**: 解析対象のクラスファイルが外部参照している依存ライブラリ（Spring Framework本体や関連ライブラリ）のクラスパスを正確に取得し、`jdeps` の解析精度を高める。
+* **処理アルゴリズム**:
+  1. シェル上で `mvn dependency:build-classpath` コマンドを実行する。
+  2. Maven特有の出力ログ（`[INFO]` プレフィックス等）を `grep -v` で除外する。
+  3. 取得したクラスパス文字列をPython側に引数として渡し、`jdeps` の `-cp` オプションへ動的にバインドする。
 
-### 2.2 XML解析処理
-* **対象ファイル**: `src/main/resources/**/*.xml`
-* **走査対象属性・タグ**:
-  * `<bean class="...">` の `class` 属性値。
-  * `xmlns` または `xsi:schemaLocation` 内のURL（`springframework.org` を含むもの）。
-  * ルートタグ名。
+### 2.2 Javaバイトコード解析・抽出ロジック (`jdeps`)
+* **目的**: コンパイル済みの `.class` ファイル群から、Spring FrameworkおよびJakarta/javaxアノテーションへの依存関係を漏れなく拾い上げる。
+* **処理アルゴリズム**:
+  1. `subprocess` モジュールを使用し、コマンド `jdeps -R -v -cp [CLASSPATH] target/classes` を非同期実行する。
+  2. 標準出力（`stdout`）の各行を走査し、正規表現 `r'(org\.springframework|javax\.annotation|jakarta\.annotation)'` にマッチする行をフィルタリングする。
+  3. マッチした行を空白文字で分割し、トークン単位でキーワード（`org.springframework`, `javax.annotation`, `jakarta.annotation`）が含まれているものをPythonの `set`（集合）に格納することで、自動的に重複を排除する。
+
+### 2.3 XML設定ファイル解析・DOM走査ロジック
+* **目的**: Javaコードから直接参照されない、XML設定ファイル（Bean定義やネームスペース）で利用されているSpringコンポーネントやスキーマを特定する。
+* **処理アルゴリズム**:
+  1. `glob.glob` を用いて `src/main/resources` 配下のすべての `.xml` ファイルを再帰的に探索する。
+  2. 各ファイルを `xml.etree.ElementTree.parse()` にてDOMツリーとして読み込む。
+  3. `root.iter()` によりツリー内の全要素（Element）を走査する：
+     * 要素の属性に `class` が存在し、かつその値に `org.springframework` が含まれている場合、Beanクラス名として抽出する。
+     * 各属性の値（`elem.attrib.values()`）を走査し、`springframework.org` を含むURL（スキーマ定義等）を抽出する。
+     * ルート要素のタグ名（`root.tag`）に `springframework.org` が含まれる場合、ネームスペース定義として抽出する。
+
+### 2.4 統合・正規化・JSON出力ロジック
+* **目的**: 抽出されたJava依存関係とXML設定のデータを構造化し、バージョン差分比較に適したクリーンなJSONファイルとして永続化する。
+* **処理アルゴリズム**:
+  1. 収集したそれぞれの `set` データを `sorted()` 関数によりアルファベット順にソートし、リストに変換する。
+  2. メタデータ（生成日時 `generated_at` 等）とともに辞書型データ構造（Dictionary）に統合する。
+  3. `json.dump` を用いてインデント付き（`indent=2`）、UTF-8エンコーディング、日本語文字化け防止（`ensure_ascii=False`）の条件でファイルに書き出す。
 
 ---
 
 ## 3. エラーハンドリング仕様
-* **ビルド未完了時**: `target/classes` が存在しない場合、エラーメッセージを出力して終了コード `1` で即時終了する。
-* **XMLパースエラー時**: 不正なフォーマットのXMLファイルが存在する場合、例外をキャッチして当該ファイルをスキップし、処理を継続する。
+* **ビルド未完了時**: `target/classes` ディレクトリが存在しない場合、標準エラー出力にエラーメッセージを出力し、即座に終了コード `1` でシェルスクリプトを中断する。
+* **XMLパースエラー時**: 構文エラー等でパースに失敗するXMLファイルが存在する場合、`try-except` ブロックで例外を捕捉し、該当ファイルをスキップして他のファイルの解析処理を継続する（可用性の確保）。
 
 ---
 
@@ -61,7 +80,7 @@ target_classes, resources_dir, output_file, cp = sys.argv[1:5]
 java_deps = set()
 xml_configs = set()
 
-# 1. jdeps execution
+# 1. jdeps execution logic
 cmd = ["jdeps", "-R", "-v"]
 if cp:
     cmd.extend(["-cp", cp])
@@ -78,7 +97,7 @@ try:
 except Exception:
     pass
 
-# 2. XML parsing
+# 2. XML DOM parsing logic
 if os.path.exists(resources_dir):
     for xml_file in glob.glob(os.path.join(resources_dir, '**/*.xml'), recursive=True):
         try:
@@ -94,6 +113,7 @@ if os.path.exists(resources_dir):
         except Exception:
             pass
 
+# 3. Normalization and JSON output logic
 data = {
     "metadata": {"generated_at": datetime.utcnow().isoformat() + "Z"},
     "java_dependencies": sorted(list(java_deps)),
@@ -105,5 +125,3 @@ with open(output_file, 'w', encoding='utf-8') as f:
 
 print(f"Inventory generated successfully: {output_file}")
 EOF
-
-```
