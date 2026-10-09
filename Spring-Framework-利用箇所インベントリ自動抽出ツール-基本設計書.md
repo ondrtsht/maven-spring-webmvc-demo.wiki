@@ -29,7 +29,7 @@
        ↓
 [ 出力 ]
  └── used_spring_inventory.json (統合インベントリ)
-
+```
 
 # Spring Framework 7.0 仕様と設計根拠に関するリファレンス
 
