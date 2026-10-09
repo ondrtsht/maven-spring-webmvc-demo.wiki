@@ -29,3 +29,34 @@
        ↓
 [ 出力 ]
  └── used_spring_inventory.json (統合インベントリ)
+
+
+# Spring Framework 7.0 仕様と設計根拠に関するリファレンス
+
+## 1. Spring Framework 7.0 における主な仕様と設計の根拠
+
+### ① `javax.*` から `jakarta.*` への完全移行（アノテーションの変更）
+* **設計上の配慮**: Java依存関係やアノテーション解析において、従来の `javax.annotation` や `javax.inject` が完全に削除されている点をスコープに含める必要があります。
+* **公式仕様の根拠**: 
+  * [Spring Framework 7.0 Release Notes - Removed APIs (javax.annotation / javax.inject)](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes#removed-apis)
+  * **内容**: `@PostConstruct`, `@Resource`, `@Inject` などの `javax.*` パッケージのサポートが完全に廃止され、`jakarta.*` への移行が必須となっています。そのため、静的解析ツール側でも `jakarta.annotation` をターゲットに含める根拠となります。
+
+### ② バイトコード解析およびメタデータ読み取りの仕組み (`spring-core`)
+* **設計上の配慮**: アプリケーションのコンパイル済みクラス（`.class`）や `@Configuration` クラスをスキャンする際、Spring Framework自身も内部でバイトコード解析を行っています。
+* **公式仕様の根拠**:
+  * [Spring Framework 7.0 Release Notes - Class-File API usage / MetadataReaderFactory](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes)
+  * **内容**: Spring Framework 7.0 の `spring-core` モジュール（`org.springframework.core.type.classreading` パッケージ等）では、アノテーションやクラスメタデータを収集するためにバイトコードリーダ（従来のASMベースからJavaの最新Class-File APIへの適応など）が利用されています。自作のインベントリツールが `target/classes` を対象に `jdeps` やバイトコードレベルで静的解析を行うアプローチは、フレームワーク自体のメタデータ読み取り構造と方向性が一致しています。
+
+### ③ XML設定ファイルとネームスペースの扱い
+* **設計上の配慮**: プレーンなSpring環境において依然として残るXML設定ファイル（`applicationContext.xml` など）のスキーマ定義や `<bean class="...">` の追跡。
+* **公式仕様の根拠**:
+  * [Spring Framework 7.0 Reference Documentation (XML Config / Beans)](https://github.com/spring-projects/spring-framework)
+  * **内容**: Spring 7.0 でもプレーンなXMLベースの Bean 定義やネームスペース（`http://www.springframework.org/schema/...`）によるコンテナ構築は引き続きサポートされていますが、Jakarta EE 11 や Servlet 6.1 のベースライン引き上げに伴い、定義されているスキーマやクラスの整合性が厳格に検証されます。
+
+---
+
+## 2. 根拠URL一覧のまとめ
+
+* **Spring Framework 7.0 Release Notes (GitHub Wiki)**:
+  [https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes)
+  * *主な確認ポイント*: 破壊的変更（Removed APIs）、Jakarta EE 11 準拠、`spring-core` のメタデータ読み取り仕様。
