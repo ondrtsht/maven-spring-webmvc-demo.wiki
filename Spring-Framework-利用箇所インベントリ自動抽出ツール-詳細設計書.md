@@ -1,4 +1,3 @@
-```markdown
 # Spring Framework 利用箇所インベントリ自動抽出ツール 詳細設計書
 
 ## 1. 処理フローとスクリプト構成
@@ -106,9 +105,5 @@ with open(output_file, 'w', encoding='utf-8') as f:
 
 print(f"Inventory generated successfully: {output_file}")
 EOF
-
-```
-
-```
 
 ```
