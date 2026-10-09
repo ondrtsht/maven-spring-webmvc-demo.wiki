@@ -31,32 +31,70 @@
  └── used_spring_inventory.json (統合インベントリ)
 ```
 
-# Spring Framework 7.0 仕様と設計根拠に関するリファレンス
+---
 
-## 1. Spring Framework 7.0 における主な仕様と設計の根拠
+## 5. 機能詳細設計
 
-### ① `javax.*` から `jakarta.*` への完全移行（アノテーションの変更）
-* **設計上の配慮**: Java依存関係やアノテーション解析において、従来の `javax.annotation` や `javax.inject` が完全に削除されている点をスコープに含める必要があります。
-* **公式仕様の根拠**: 
-  * [Spring Framework 7.0 Release Notes - Removed APIs (javax.annotation / javax.inject)](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes#removed-apis)
-  * **内容**: `@PostConstruct`, `@Resource`, `@Inject` などの `javax.*` パッケージのサポートが完全に廃止され、`jakarta.*` への移行が必須となっています。そのため、静的解析ツール側でも `jakarta.annotation` をターゲットに含める根拠となります。
+### 5.1 Java依存関係解析モジュール
+* **入力**: `target/classes` 配下の `.class` ファイル群、およびプロジェクトのクラスパス。
+* **処理ロジック**:
+  1. JDK標準ツール `jdeps` を使用し、クラスファイルが外部参照しているパッケージおよびクラスを抽出する。
+  2. フィルタリング条件として、`org.springframework` および関連する標準アノテーションパッケージ（`javax.annotation`, `jakarta.annotation` 等）に合致するものを抽出する。
+* **出力項目**: 依存しているSpringのパッケージ名、クラス名、参照元クラス。
 
-### ② バイトコード解析およびメタデータ読み取りの仕組み (`spring-core`)
-* **設計上の配慮**: アプリケーションのコンパイル済みクラス（`.class`）や `@Configuration` クラスをスキャンする際、Spring Framework自身も内部でバイトコード解析を行っています。
-* **公式仕様の根拠**:
-  * [Spring Framework 7.0 Release Notes - Class-File API usage / MetadataReaderFactory](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes)
-  * **内容**: Spring Framework 7.0 の `spring-core` モジュール（`org.springframework.core.type.classreading` パッケージ等）では、アノテーションやクラスメタデータを収集するためにバイトコードリーダ（従来のASMベースからJavaの最新Class-File APIへの適応など）が利用されています。自作のインベントリツールが `target/classes` を対象に `jdeps` やバイトコードレベルで静的解析を行うアプローチは、フレームワーク自体のメタデータ読み取り構造と方向性が一致しています。
+### 5.2 XML設定ファイル解析モジュール
+* **入力**: `src/main/resources/**/*.xml` などの設定ファイル群。
+* **処理ロジック**:
+  1. Pythonの `xml.etree.ElementTree` を使用してXMLをDOMパースする。
+  2. 各要素を走査し、以下のパターンに合致する文字列を収集する：
+     * `<bean class="org.springframework.xxx">` などの `class` 属性値。
+     * `xmlns` または `xsi:schemaLocation` 内の `springframework.org` を含むスキーマURL。
+     * Spring特有のネームスペースを持つタグ名（例: `tx:advice`, `aop:config` 等）。
+* **出力項目**: 検出されたSpringクラス名、スキーマURL、タグ名。
 
-### ③ XML設定ファイルとネームスペースの扱い
-* **設計上の配慮**: プレーンなSpring環境において依然として残るXML設定ファイル（`applicationContext.xml` など）のスキーマ定義や `<bean class="...">` の追跡。
-* **公式仕様の根拠**:
-  * [Spring Framework 7.0 Reference Documentation (XML Config / Beans)](https://github.com/spring-projects/spring-framework)
-  * **内容**: Spring 7.0 でもプレーンなXMLベースの Bean 定義やネームスペース（`http://www.springframework.org/schema/...`）によるコンテナ構築は引き続きサポートされていますが、Jakarta EE 11 や Servlet 6.1 のベースライン引き上げに伴い、定義されているスキーマやクラスの整合性が厳格に検証されます。
+### 5.3 インベントリ統合・正規化モジュール
+* **処理ロジック**:
+  * Java解析結果とXML解析結果をマージする。
+  * 重複排除（Deduplication）とアルファベット順ソートを行う。
+  * メンテナンス性を考慮し、機械可読性の高い JSON 形式で出力する。
 
 ---
 
-## 2. 根拠URL一覧のまとめ
+## 6. 出力データ仕様（インベントリ定義）
 
-* **Spring Framework 7.0 Release Notes (GitHub Wiki)**:
-  [https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes)
-  * *主な確認ポイント*: 破壊的変更（Removed APIs）、Jakarta EE 11 準拠、`spring-core` のメタデータ読み取り仕様。
+出力ファイル名: `used_spring_inventory.json`
+
+```json
+{
+  "metadata": {
+    "generated_at": "2026-10-10T12:08:00Z",
+    "target_directory": "./target/classes"
+  },
+  "java_dependencies": [
+    "org.springframework.context.ApplicationContext",
+    "org.springframework.jdbc.core.JdbcTemplate",
+    "org.springframework.transaction.annotation.Transactional"
+  ],
+  "xml_configurations": [
+    "org.springframework.jdbc.datasource.DriverManagerDataSource",
+    "[http://www.springframework.org/schema/beans/spring-beans.xsd](http://www.springframework.org/schema/beans/spring-beans.xsd)",
+    "[http://www.springframework.org/schema/tx/spring-tx.xsd](http://www.springframework.org/schema/tx/spring-tx.xsd)"
+  ]
+}
+```
+
+---
+
+## 7. 運用・実行フロー
+
+1. **ビルドの実行**:
+   ```bash
+   mvn clean compile
+   ```
+2. **抽出ツールの実行**:
+   ```bash
+   bash run_spring_inventory.sh
+   ```
+3. **成果物の確認・連携**:
+   生成された `used_spring_inventory.json` を基に、新旧バージョンのSpringリポジトリ間での `git diff` 比較スクリプトへ入力として引き渡す。
+>>>>
